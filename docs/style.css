@@ -108,3 +108,17 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
 @media (max-width: 480px) { .model-metrics { grid-template-columns: 1fr; gap: 12px; } .model-metrics > div { border-left: 0; padding: 0; } .stat-item p { min-height: 0; } }
 @media (max-width: 380px) { .stats-grid { grid-template-columns: 1fr; } .stat-item,.stat-item + .stat-item { padding: 12px 0; border-left: 0; } .stat-item + .stat-item { border-top: 1px solid var(--border); } }
 @media (prefers-reduced-motion: reduce) { .status-dot[data-state="loading"], #predictionForm[aria-busy="true"] #predictBtn::before { animation: none; } }
+label {
+    font-size: 17px !important;
+    font-weight: 600 !important;
+    color: #f1f1f1 !important;
+    font-family: Arial, sans-serif !important;
+    letter-spacing: 0.3px;
+    text-transform: none !important;
+}
+
+input::placeholder {
+    font-size: 13px;
+    font-weight: 400;
+    color: #858585;
+}
