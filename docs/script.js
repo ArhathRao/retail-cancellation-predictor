@@ -1,3 +1,4 @@
+
 // ==========================================
 // CANCELLATION PREDICTOR - CLOUD EDITION
 // ==========================================
@@ -35,8 +36,9 @@ const pageNames = {
     settings: "API Settings"
 };
 
+
 // ==========================================
-// 2. API REQUEST HELPER
+// 2. AUTHENTICATED API REQUEST HELPER
 // ==========================================
 
 function getEndpoint(path) {
@@ -47,6 +49,26 @@ function getEndpoint(path) {
 
 async function apiRequest(url, options = {}) {
 
+    // Allow requests only to our trusted backend
+
+    const requestURL = new URL(url, DEFAULT_API);
+
+    if (requestURL.origin !== new URL(DEFAULT_API).origin) {
+
+        throw new Error("Untrusted API endpoint.");
+
+    }
+
+    // Retrieve authenticated user's access token
+
+    const token = await window.getAccessToken();
+
+    // Preserve existing request headers
+
+    const headers = new Headers(options.headers || {});
+
+    headers.set("Authorization", `Bearer ${token}`);
+
     const controller = new AbortController();
 
     const timeout = setTimeout(
@@ -56,16 +78,34 @@ async function apiRequest(url, options = {}) {
 
     try {
 
-        const response = await fetch(url, {
+        const response = await fetch(requestURL.href, {
+
             ...options,
+
+            headers: headers,
+
             signal: controller.signal,
-            cache: "no-store"
+
+            cache: "no-store",
+
+            redirect: "error"
+
         });
 
+        if (response.status === 401) {
+
+            throw new Error(
+                "Authentication failed. Please log in again."
+            );
+
+        }
+
         if (!response.ok) {
+
             throw new Error(
                 "API returned HTTP " + response.status
             );
+
         }
 
         return await response.json();
@@ -77,6 +117,7 @@ async function apiRequest(url, options = {}) {
     }
 
 }
+
 
 // ==========================================
 // 3. NAVIGATION
@@ -100,7 +141,9 @@ function showPage(page) {
         });
 
     $(page).classList.add("active");
-    $("predictionWorkspace").hidden = !["dashboard", "prediction"].includes(page);
+
+    $("predictionWorkspace").hidden =
+        !["dashboard", "prediction"].includes(page);
 
     $("pageTitle").textContent = pageNames[page];
 
@@ -111,7 +154,9 @@ function showPage(page) {
     // Retrieve latest cloud records
 
     if (["dashboard", "history", "analytics"].includes(page)) {
+
         loadCloudHistory();
+
     }
 
 }
@@ -126,6 +171,7 @@ document.querySelectorAll(".nav-btn")
         });
 
     });
+
 
 // ==========================================
 // 4. LOAD SAMPLE CUSTOMER
@@ -142,6 +188,7 @@ function loadSample() {
 
 }
 
+
 // ==========================================
 // 5. LOAD HISTORY FROM SUPABASE VIA FASTAPI
 // ==========================================
@@ -151,10 +198,16 @@ async function loadCloudHistory() {
     // Prevent overlapping history requests
 
     if (refreshPromise) {
+
         return refreshPromise;
+
     }
 
-    if (connectionState !== "connected") setConnectionStatus("loading");
+    if (connectionState !== "connected") {
+
+        setConnectionStatus("loading");
+
+    }
 
     refreshPromise = (async () => {
 
@@ -182,15 +235,21 @@ async function loadCloudHistory() {
                     response.status !== "success" ||
                     !Array.isArray(response.predictions)
                 ) {
+
                     throw new Error("Invalid history response");
+
                 }
 
                 if (total === null) {
+
                     total = Number(response.total_predictions);
 
                     if (!Number.isInteger(total) || total < 0) {
+
                         throw new Error("Invalid record count");
+
                     }
+
                 }
 
                 const batch = response.predictions;
@@ -200,7 +259,9 @@ async function loadCloudHistory() {
                 offset += batch.length;
 
                 if (batch.length < limit) {
+
                     break;
+
                 }
 
             }
@@ -250,10 +311,18 @@ async function loadCloudHistory() {
 
             history = mappedHistory;
 
-            // Show the latest stored result until this session makes a prediction.
-            if (!predictionInProgress && !sessionResultDisplayed && history.length) {
+            // Show latest stored result until a new prediction
+
+            if (
+                !predictionInProgress &&
+                !sessionResultDisplayed &&
+                history.length
+            ) {
+
                 displayResult(history[0]);
+
             }
+
             historyLoaded = true;
             historyError = "";
 
@@ -310,6 +379,7 @@ async function loadCloudHistory() {
 
 }
 
+
 // ==========================================
 // 6. SUBMIT CUSTOMER PREDICTION
 // ==========================================
@@ -319,6 +389,7 @@ $("predictionForm").addEventListener(
     async event => {
 
         event.preventDefault();
+
         if (predictionInProgress) return;
 
         $("errorMessage").textContent = "";
@@ -389,10 +460,19 @@ $("predictionForm").addEventListener(
             "Predicting...";
 
         predictionInProgress = true;
-        if (connectionState !== "connected") setConnectionStatus("loading");
+
+        if (connectionState !== "connected") {
+
+            setConnectionStatus("loading");
+
+        }
+
         $("predictionForm").setAttribute("aria-busy", "true");
+
         resetResult();
-        $("predictionLabel").textContent = "Calculating cancellation probability...";
+
+        $("predictionLabel").textContent =
+            "Calculating cancellation probability...";
 
         console.log("Sending customer data:", data);
 
@@ -415,6 +495,7 @@ $("predictionForm").addEventListener(
             validateResult(result);
 
             displayResult(result);
+
             sessionResultDisplayed = true;
 
             setConnectionStatus(true);
@@ -430,16 +511,20 @@ $("predictionForm").addEventListener(
                 // Wait for any previous refresh to finish
 
                 if (refreshPromise) {
+
                     await refreshPromise;
+
                 }
 
-                // Retrieve updated shared history
+                // Retrieve updated cloud history
 
                 const synced = await loadCloudHistory();
 
                 if (!synced) {
+
                     $("errorMessage").textContent =
                         "Prediction saved, but history refresh failed.";
+
                 }
 
             } else {
@@ -467,7 +552,9 @@ $("predictionForm").addEventListener(
         } finally {
 
             predictionInProgress = false;
+
             $("predictionForm").removeAttribute("aria-busy");
+
             $("predictBtn").disabled = false;
 
             $("predictBtn").textContent =
@@ -477,6 +564,7 @@ $("predictionForm").addEventListener(
 
     }
 );
+
 
 // ==========================================
 // 7. VALIDATE MODEL RESPONSE
@@ -514,6 +602,7 @@ function validateResult(result) {
 
 }
 
+
 // ==========================================
 // 8. RESET PREVIOUS PREDICTION
 // ==========================================
@@ -521,6 +610,7 @@ function validateResult(result) {
 function resetResult() {
 
     $("probability").textContent = "Not calculated";
+
     $("gauge").dataset.empty = "true";
 
     $("gauge").style.setProperty(
@@ -533,7 +623,6 @@ function resetResult() {
 
     $("riskBadge").style.color = "";
 
-
     $("predictionLabel").textContent =
         "No prediction yet";
 
@@ -541,6 +630,7 @@ function resetResult() {
         "Waiting for the model response.";
 
 }
+
 
 // ==========================================
 // 9. DISPLAY PREDICTION RESULT
@@ -552,6 +642,7 @@ function displayResult(result) {
         result.cancellation_probability;
 
     const percentage = probability * 100;
+
     $("gauge").dataset.empty = "false";
 
     const risk = result.risk_level;
@@ -574,7 +665,6 @@ function displayResult(result) {
     $("riskBadge").textContent = risk + " Risk";
 
     $("riskBadge").style.color = color;
-
 
     $("predictionLabel").textContent =
         result.prediction === 1
@@ -604,6 +694,7 @@ function displayResult(result) {
 
 }
 
+
 // ==========================================
 // 10. UPDATE DASHBOARD
 // ==========================================
@@ -611,11 +702,17 @@ function displayResult(result) {
 function updateDashboard() {
 
     const hasData = historyLoaded && history.length > 0;
+
     $("statsRow").hidden = !hasData;
+
     $("statsMessage").hidden = hasData && !historyError;
 
     $("statsMessage").textContent = historyError
-        ? historyError + (hasData ? " Showing last synchronized records." : " Please try again.")
+        ? historyError + (
+            hasData
+                ? " Showing last synchronized records."
+                : " Please try again."
+        )
         : !historyLoaded
             ? "Loading prediction statistics…"
             : "No predictions yet. Run one to see results here.";
@@ -645,8 +742,9 @@ function updateDashboard() {
 
 }
 
+
 // ==========================================
-// 11. UPDATE SHARED HISTORY TABLE
+// 11. UPDATE HISTORY TABLE
 // ==========================================
 
 function updateHistory() {
@@ -658,6 +756,7 @@ function updateHistory() {
     if (historyError) {
 
         const row = tbody.insertRow();
+
         const cell = row.insertCell();
 
         cell.colSpan = 7;
@@ -726,6 +825,7 @@ function updateHistory() {
 
 }
 
+
 // ==========================================
 // 12. UPDATE CLOUD ANALYTICS
 // ==========================================
@@ -751,8 +851,16 @@ function updateAnalytics() {
     }
 
     if (history.length === 0) {
-        if (!historyError) chart.textContent = "No predictions yet. Run one to see the risk distribution.";
+
+        if (!historyError) {
+
+            chart.textContent =
+                "No predictions yet. Run one to see the risk distribution.";
+
+        }
+
         return;
+
     }
 
     Object.keys(riskColors).forEach(risk => {
@@ -798,6 +906,7 @@ function updateAnalytics() {
 
 }
 
+
 // ==========================================
 // 13. API SETTINGS
 // ==========================================
@@ -817,77 +926,113 @@ function saveEndpoint() {
 
 }
 
+
 // ==========================================
 // 14. CHECK BACKEND AND DATABASE
 // ==========================================
 
 async function checkConnection() {
+
     if (connectionCheck) return connectionCheck;
+
     connectionCheck = (async () => {
-    if (connectionState !== "connected") setConnectionStatus("loading");
-    $("connectionMessage").textContent =
-        "Checking connection. Free hosting may take a minute or two to wake up.";
+
+        if (connectionState !== "connected") {
+
+            setConnectionStatus("loading");
+
+        }
+
+        $("connectionMessage").textContent =
+            "Checking connection. Free hosting may take a minute or two to wake up.";
+
+        try {
+
+            const backend = await apiRequest(
+                getEndpoint("/")
+            );
+
+            if (backend.status !== "running") {
+
+                throw new Error("Backend unavailable");
+
+            }
+
+            const database = await apiRequest(
+                getEndpoint("/database-status")
+            );
+
+            if (database.status !== "connected") {
+
+                throw new Error("Database unavailable");
+
+            }
+
+            setConnectionStatus(true);
+
+            $("connectionMessage").textContent =
+                "FastAPI and Supabase connected successfully!";
+
+            console.log("Cloud connection successful.");
+
+            await loadCloudHistory();
+
+        } catch (error) {
+
+            setConnectionStatus(false);
+
+            $("connectionMessage").textContent =
+                "Cloud connection failed. Please try again.";
+
+            console.error("Connection failed:", error);
+
+        }
+
+    })();
 
     try {
 
-        const backend = await apiRequest(
-            getEndpoint("/")
-        );
+        return await connectionCheck;
 
-        if (backend.status !== "running") {
+    } finally {
 
-            throw new Error("Backend unavailable");
-
-        }
-
-        const database = await apiRequest(
-            getEndpoint("/database-status")
-        );
-
-        if (database.status !== "connected") {
-
-            throw new Error("Database unavailable");
-
-        }
-
-        setConnectionStatus(true);
-
-        $("connectionMessage").textContent =
-            "FastAPI and Supabase connected successfully!";
-
-        console.log("Cloud connection successful.");
-
-        await loadCloudHistory();
-
-    } catch (error) {
-
-        setConnectionStatus(false);
-
-        $("connectionMessage").textContent =
-            "Cloud connection failed. Please try again.";
-
-        console.error("Connection failed:", error);
+        connectionCheck = null;
 
     }
-    })();
-    try { return await connectionCheck; }
-    finally { connectionCheck = null; }
+
 }
+
 
 // ==========================================
 // 15. CONNECTION INDICATOR
 // ==========================================
 
 function setConnectionStatus(connected) {
-    connectionState = connected === "loading" ? "loading" : connected ? "connected" : "offline";
+
+    connectionState =
+        connected === "loading"
+            ? "loading"
+            : connected
+                ? "connected"
+                : "offline";
+
     $("statusDot").dataset.state = connectionState;
+
     $("apiStatus").textContent = {
+
         loading: "Waking server...",
+
         connected: "API connected",
+
         offline: "Cloud sync unavailable"
+
     }[connectionState];
-    $("serverLoading").hidden = connectionState !== "loading";
+
+    $("serverLoading").hidden =
+        connectionState !== "loading";
+
 }
+
 
 // ==========================================
 // 16. EXPORT CLOUD HISTORY AS CSV
@@ -983,6 +1128,7 @@ async function exportCSV() {
 
 }
 
+
 // ==========================================
 // 17. PROTECT SHARED DATABASE RECORDS
 // ==========================================
@@ -990,11 +1136,15 @@ async function exportCSV() {
 function clearHistory() {
 
     alert(
+
         "Cloud prediction history is shared by all users. " +
+
         "Only the database administrator can delete records."
+
     );
 
 }
+
 
 // ==========================================
 // 18. INITIALIZE APPLICATION
@@ -1005,7 +1155,9 @@ $("apiEndpoint").value = API_URL;
 $("apiEndpoint").readOnly = true;
 
 updateDashboard();
+
 updateHistory();
+
 updateAnalytics();
 
 setConnectionStatus("loading");
@@ -1020,11 +1172,15 @@ console.log("API endpoint:", API_URL);
 
 checkConnection();
 
-// Automatically refresh shared history every 30 seconds
+
+// Automatically refresh cloud history every 30 seconds
 
 setInterval(() => {
 
-    if (document.visibilityState === "visible" && !connectionCheck) {
+    if (
+        document.visibilityState === "visible" &&
+        !connectionCheck
+    ) {
 
         loadCloudHistory();
 
@@ -1032,13 +1188,17 @@ setInterval(() => {
 
 }, 30000);
 
+
 // Refresh when user returns to the website
 
 document.addEventListener(
     "visibilitychange",
     () => {
 
-        if (document.visibilityState === "visible" && !connectionCheck) {
+        if (
+            document.visibilityState === "visible" &&
+            !connectionCheck
+        ) {
 
             loadCloudHistory();
 
