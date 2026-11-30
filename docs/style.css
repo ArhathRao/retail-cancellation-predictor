@@ -139,3 +139,75 @@ input::placeholder {
     height: 20px;
     flex-shrink: 0;
 }
+
+/* ==========================================
+   USER AUTHENTICATION AND LOGOUT
+   ========================================== */
+
+.sidebar > div:has(#loggedInUser) {
+    margin-top: auto;
+    padding: 18px 4px 12px !important;
+    border-top: 1px solid var(--border);
+}
+
+#loggedInUser {
+    font-family: var(--font-ui);
+    font-size: 14px !important;
+    font-weight: 500;
+    color: var(--primary) !important;
+    margin: 8px 0 14px;
+    overflow-wrap: anywhere;
+}
+
+#logoutBtn {
+    width: 100%;
+    padding: 12px !important;
+    background: transparent !important;
+    color: var(--primary) !important;
+    border: 1px solid var(--primary) !important;
+    border-radius: 6px !important;
+    font-family: var(--font-ui);
+    font-size: 15px !important;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s;
+}
+
+#logoutBtn:hover:not(:disabled) {
+    background: var(--primary) !important;
+    color: var(--background) !important;
+}
+
+#logoutBtn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+#logoutMessage {
+    font-size: 12px;
+    margin-top: 8px;
+}
+
+#logoutMessage:empty {
+    display: none;
+}
+
+.sidebar-bottom {
+    margin-top: 0;
+    padding-top: 12px;
+}
+
+/* Mobile responsiveness */
+
+@media (max-width: 800px) {
+
+    .sidebar > div:has(#loggedInUser) {
+        margin-top: 16px !important;
+    }
+
+    #logoutBtn {
+        max-width: 220px;
+    }
+
+}
