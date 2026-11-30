@@ -1,0 +1,226 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RetailIQ | Authentication</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #101112;
+            color: #ffffff;
+            font-family: Arial, sans-serif;
+            padding: 20px;
+        }
+
+        .auth-card {
+            width: 100%;
+            max-width: 440px;
+            background: #17181a;
+            border: 1px solid #303236;
+            border-radius: 16px;
+            padding: 35px;
+        }
+
+        .brand {
+            color: #eba63d;
+            font-size: 32px;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .subtitle {
+            color: #a0a0a0;
+            text-align: center;
+            font-size: 14px;
+            margin-bottom: 35px;
+        }
+
+        h2 {
+            font-size: 26px;
+            margin-bottom: 10px;
+        }
+
+        label {
+            display: block;
+            font-size: 16px;
+            font-weight: 600;
+            margin: 20px 0 10px;
+        }
+
+        input {
+            width: 100%;
+            padding: 14px;
+            background: #101112;
+            border: 1px solid #36383b;
+            border-radius: 8px;
+            color: white;
+            font-size: 16px;
+            outline: none;
+        }
+
+        input:focus {
+            border-color: #eba63d;
+        }
+
+        .password-option {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 12px;
+            font-size: 13px;
+            color: #b0b0b0;
+        }
+
+        .password-option input {
+            width: auto;
+        }
+
+        .primary-btn {
+            width: 100%;
+            padding: 14px;
+            background: #eba63d;
+            color: #101112;
+            font-size: 17px;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            margin-top: 24px;
+            cursor: pointer;
+        }
+
+        .primary-btn:hover {
+            background: #ffc266;
+        }
+
+        .primary-btn:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .switch-text {
+            text-align: center;
+            color: #aaaaaa;
+            font-size: 14px;
+            margin-top: 25px;
+        }
+
+        .switch-btn {
+            color: #eba63d;
+            background: none;
+            border: none;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        #message {
+            font-size: 14px;
+            line-height: 1.5;
+            margin-top: 15px;
+            overflow-wrap: anywhere;
+        }
+
+        .footer {
+            text-align: center;
+            font-size: 12px;
+            color: #777777;
+            margin-top: 30px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="auth-card">
+
+        <div class="brand">RetailIQ</div>
+
+        <p class="subtitle">
+            Cancellation Risk Intelligence
+        </p>
+
+        <h2 id="formTitle">Welcome back</h2>
+
+        <p id="formDescription" style="color: #aaaaaa;">
+            Sign in to access your retail dashboard.
+        </p>
+
+        <form id="authForm">
+
+            <label for="email">Email address</label>
+
+            <input
+                type="email"
+                id="email"
+                placeholder="Enter your email"
+                autocomplete="email"
+                required
+            >
+
+            <label for="password">Password</label>
+
+            <input
+                type="password"
+                id="password"
+                placeholder="Enter your password"
+                autocomplete="current-password"
+                required
+                minlength="8"
+            >
+
+            <label class="password-option">
+                <input type="checkbox" id="showPassword">
+                Show password
+            </label>
+
+            <button
+                type="submit"
+                class="primary-btn"
+                id="submitBtn"
+            >
+                Sign In
+            </button>
+
+        </form>
+
+        <div id="message" role="status" aria-live="polite"></div>
+
+        <div class="switch-text">
+
+            <span id="switchText">
+                Don't have an account?
+            </span>
+
+            <button
+                type="button"
+                class="switch-btn"
+                id="switchBtn"
+            >
+                Register
+            </button>
+
+        </div>
+
+        <div class="footer">
+            RetailIQ &bull; Retail Analytics Platform
+        </div>
+
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <script src="auth.js"></script>
+
+</body>
+</html>
