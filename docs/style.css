@@ -122,3 +122,20 @@ input::placeholder {
     font-weight: 400;
     color: #858585;
 }
+.sidebar nav a,
+.sidebar nav button,
+.sidebar .nav-item,
+.sidebar .nav-link {
+    font-size: 17px !important;
+    font-weight: 500;
+    min-height: 52px;
+    gap: 14px;
+}
+
+.sidebar nav svg,
+.sidebar .nav-item svg,
+.sidebar .nav-link svg {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+}
