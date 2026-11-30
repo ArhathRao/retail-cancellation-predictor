@@ -18,6 +18,29 @@
         SUPABASE_KEY
     );
 
+
+    // ==========================================
+    // 1.1 ACCESS TOKEN FOR BACKEND AUTHORIZATION
+    // ==========================================
+
+    window.getAccessToken = async function () {
+
+        const { data, error } =
+            await supabaseClient.auth.getSession();
+
+        if (error || !data.session) {
+
+            throw new Error(
+                "Session expired. Please log in again."
+            );
+
+        }
+
+        return data.session.access_token;
+
+    };
+
+
     const loginURL = new URL(
         "login.html",
         window.location.href
