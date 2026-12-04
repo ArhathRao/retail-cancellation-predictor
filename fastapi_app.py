@@ -348,3 +348,25 @@ def get_history(
             status_code=503,
             detail='Unable to retrieve prediction history'
         )
+# Temporary MySQL connectivity test
+@app.get("/mysql-test")
+def mysql_test():
+
+    try:
+        from mysql_connection import test_mysql_connection
+
+        result = test_mysql_connection()
+
+        return result
+
+    except Exception as e:
+
+        logger.error(
+            "MySQL connection failed: %s",
+            type(e).__name__
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="MySQL connection failed"
+        )
