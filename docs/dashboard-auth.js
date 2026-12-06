@@ -1,45 +1,15 @@
-
 // ==========================================
 // RETAILIQ - DASHBOARD AUTHENTICATION
 // ==========================================
 
 (() => {
 
-    // 1. Supabase configuration
+    // 1. FastAPI configuration
 
-    const SUPABASE_URL =
-        "https://xhteefswyfgipgioxzax.supabase.co";
+    const API_BASE =
+        "https://retail-cancellation-predictor.onrender.com";
 
-    const SUPABASE_KEY =
-        "sb_publishable_QjHgT-YubDVIeHM77-2t7Q_32o6GC8O";
-
-    const supabaseClient = window.supabase.createClient(
-        SUPABASE_URL,
-        SUPABASE_KEY
-    );
-
-
-    // ==========================================
-    // 1.1 ACCESS TOKEN FOR BACKEND AUTHORIZATION
-    // ==========================================
-
-    window.getAccessToken = async function () {
-
-        const { data, error } =
-            await supabaseClient.auth.getSession();
-
-        if (error || !data.session) {
-
-            throw new Error(
-                "Session expired. Please log in again."
-            );
-
-        }
-
-        return data.session.access_token;
-
-    };
-
+    const TOKEN_KEY = "retailiq_access_token";
 
     const loginURL = new URL(
         "login.html",
@@ -56,7 +26,9 @@
         document.getElementById("logoutMessage");
 
 
-    // 2. Redirect to login page
+    // ==========================================
+    // 2. Redirect to login
+    // ==========================================
 
     function redirectToLogin() {
 
@@ -67,7 +39,123 @@
     }
 
 
-    // 3. Load existing dashboard JavaScript
+    // ==========================================
+    // 3. Clear expired or invalid session
+    // ==========================================
+
+    window.handleSessionExpired = function () {
+
+        sessionStorage.removeItem(TOKEN_KEY);
+
+        redirectToLogin();
+
+    };
+
+
+    // ==========================================
+    // 4. Access token for backend authorization
+    // ==========================================
+
+    window.getAccessToken = async function () {
+
+        const token = sessionStorage.getItem(TOKEN_KEY);
+
+        if (!token) {
+
+            window.handleSessionExpired();
+
+            throw new Error(
+                "Session expired. Please log in again."
+            );
+
+        }
+
+        return token;
+
+    };
+
+
+    // ==========================================
+    // 5. Verify user with FastAPI
+    // ==========================================
+
+    async function getCurrentUser() {
+
+        const token = await window.getAccessToken();
+
+        const controller = new AbortController();
+
+        const timeout = setTimeout(
+            () => controller.abort(),
+            120000
+        );
+
+        try {
+
+            const response = await fetch(
+                API_BASE + "/me",
+                {
+                    method: "GET",
+
+                    headers: {
+                        "Authorization": `Bearer ${token}`
+                    },
+
+                    signal: controller.signal,
+                    cache: "no-store",
+                    redirect: "error"
+                }
+            );
+
+            if (response.status === 401) {
+
+                window.handleSessionExpired();
+
+                return null;
+
+            }
+
+            if (response.status === 503) {
+
+                throw new Error(
+                    "MySQL database temporarily unavailable."
+                );
+
+            }
+
+            if (!response.ok) {
+
+                throw new Error(
+                    "Authentication check failed. HTTP " +
+                    response.status
+                );
+
+            }
+
+            const user = await response.json();
+
+            if (!user.user_id || !user.email) {
+
+                throw new Error(
+                    "Invalid user response from backend."
+                );
+
+            }
+
+            return user;
+
+        } finally {
+
+            clearTimeout(timeout);
+
+        }
+
+    }
+
+
+    // ==========================================
+    // 6. Load existing dashboard JavaScript
+    // ==========================================
 
     function loadDashboardScript() {
 
@@ -84,7 +172,9 @@
                 script.remove();
 
                 reject(
-                    new Error("Unable to load dashboard script.")
+                    new Error(
+                        "Unable to load dashboard script."
+                    )
                 );
 
             };
@@ -96,65 +186,173 @@
     }
 
 
-    // 4. Verify user authentication
+    // ==========================================
+    // 7. Display connection error safely
+    // ==========================================
+
+    function showInitializationError(error) {
+
+        const panel = document.createElement("div");
+
+        panel.style.cssText = `
+            position: fixed;
+            inset: 0;
+            background: #0f172a;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            padding: 24px;
+            text-align: center;
+            z-index: 99999;
+            visibility: visible;
+        `;
+
+        const heading = document.createElement("h2");
+
+        heading.textContent =
+            "Unable to initialize dashboard";
+
+        const description = document.createElement("p");
+
+        description.textContent = error.message;
+
+        const retryBtn = document.createElement("button");
+
+        retryBtn.textContent = "Try Again";
+
+        retryBtn.style.cssText = `
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            background: #2563eb;
+            color: white;
+            cursor: pointer;
+        `;
+
+        retryBtn.addEventListener("click", () => {
+
+            window.location.reload();
+
+        });
+
+        const backBtn = document.createElement("button");
+
+        backBtn.textContent = "Return to Login";
+
+        backBtn.style.cssText = `
+            padding: 12px 24px;
+            border: 1px solid #64748b;
+            border-radius: 8px;
+            background: transparent;
+            color: white;
+            cursor: pointer;
+        `;
+
+        backBtn.addEventListener("click", () => {
+
+            sessionStorage.removeItem(TOKEN_KEY);
+
+            redirectToLogin();
+
+        });
+
+        panel.appendChild(heading);
+        panel.appendChild(description);
+        panel.appendChild(retryBtn);
+        panel.appendChild(backBtn);
+
+        document.body.appendChild(panel);
+
+    }
+
+
+    // ==========================================
+    // 8. Verify authentication
+    // ==========================================
 
     async function verifyAuthentication() {
 
         console.log("Checking user authentication...");
 
+        document.body.style.visibility = "hidden";
+
+        const token = sessionStorage.getItem(TOKEN_KEY);
+
+        if (!token) {
+
+            console.log("No active login session.");
+
+            redirectToLogin();
+
+            return;
+
+        }
+
         try {
 
-            const { data, error } =
-                await supabaseClient.auth.getUser();
+            const user = await getCurrentUser();
 
-            if (error || !data.user) {
-
-                console.log("No verified user found.");
-
-                redirectToLogin();
+            if (!user) {
 
                 return;
 
             }
 
-            // Display logged-in user's email
+            // Display authenticated user's email
 
             loggedInUser.textContent =
-                data.user.email || "Authenticated user";
+                user.email || "Authenticated user";
 
-            console.log("User authentication successful.");
+            // Make verified user details available
 
-            // Load the existing dashboard functionality
+            window.currentUser = user;
+
+            console.log(
+                "User authentication successful."
+            );
+
+            console.log(
+                "User ID:", user.user_id
+            );
+
+            console.log(
+                "User role:", user.role
+            );
+
+            // Load dashboard functionality
 
             await loadDashboardScript();
 
-            // Display the dashboard
+            // Display dashboard
 
             document.body.style.visibility = "visible";
 
-            console.log("Dashboard loaded successfully.");
+            console.log(
+                "Dashboard loaded successfully."
+            );
 
         } catch (error) {
 
             console.error(
                 "Dashboard initialization failed:",
-                error
+                error.message
             );
 
-            alert(
-                "Unable to initialize dashboard. Please try again."
-            );
-
-            redirectToLogin();
+            showInitializationError(error);
 
         }
 
     }
 
 
-    // 5. Logout functionality
+    // ==========================================
+    // 9. Logout functionality
+    // ==========================================
 
-    logoutBtn.addEventListener("click", async () => {
+    logoutBtn.addEventListener("click", () => {
 
         logoutBtn.disabled = true;
 
@@ -162,59 +360,22 @@
 
         logoutMessage.textContent = "";
 
-        try {
+        // Remove JWT from browser session
 
-            const { error } =
-                await supabaseClient.auth.signOut({
-                    scope: "local"
-                });
+        sessionStorage.removeItem(TOKEN_KEY);
 
-            if (error) {
+        window.currentUser = null;
 
-                throw error;
+        console.log("User logged out successfully.");
 
-            }
-
-            console.log("User logged out successfully.");
-
-            redirectToLogin();
-
-        } catch (error) {
-
-            console.error("Logout failed:", error);
-
-            logoutMessage.textContent =
-                "Logout failed. Please try again.";
-
-            logoutMessage.style.color = "#f87171";
-
-            logoutBtn.disabled = false;
-
-            logoutBtn.textContent = "Logout";
-
-        }
+        redirectToLogin();
 
     });
 
 
-    // 6. Monitor authentication changes
-
-    supabaseClient.auth.onAuthStateChange(
-        (event, session) => {
-
-            if (event === "SIGNED_OUT") {
-
-                console.log("User session ended.");
-
-                redirectToLogin();
-
-            }
-
-        }
-    );
-
-
-    // 7. Prevent cached dashboard access after logout
+    // ==========================================
+    // 10. Prevent cached dashboard access
+    // ==========================================
 
     window.addEventListener("pageshow", event => {
 
@@ -229,7 +390,9 @@
     });
 
 
-    // 8. Initialize authentication
+    // ==========================================
+    // 11. Initialize authentication
+    // ==========================================
 
     verifyAuthentication();
 
