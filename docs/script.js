@@ -1,6 +1,6 @@
 
 // ==========================================
-// CANCELLATION PREDICTOR - CLOUD EDITION
+// RETAILIQ - MYSQL CLOUD EDITION
 // ==========================================
 
 // 1. API configuration
@@ -11,6 +11,8 @@ const DEFAULT_API =
 let API_URL = DEFAULT_API;
 
 let history = [];
+let customers = [];
+
 let predictionInProgress = false;
 let sessionResultDisplayed = false;
 let historyLoaded = false;
@@ -19,22 +21,32 @@ let refreshPromise = null;
 let connectionState = "loading";
 let connectionCheck = null;
 
+let editingCustomerId = null;
+let customerBusy = false;
+let historyDeleting = false;
+
 const $ = id => document.getElementById(id);
 
 const riskColors = {
-    "Low": "#A0A2A6",
+    "Low": "#22c55e",
     "Moderate": "#E8A33D",
-    "High": "#E8A33D",
-    "Very High": "#E8A33D"
+    "High": "#f97316",
+    "Very High": "#ef4444"
 };
 
 const pageNames = {
     dashboard: "Dashboard",
     prediction: "Risk Prediction",
+    customers: "Customer Management",
     analytics: "Analytics",
     history: "Prediction History",
     settings: "API Settings"
 };
+
+const currencyFormatter = new Intl.NumberFormat("en-GB", {
+    style: "currency",
+    currency: "GBP"
+});
 
 
 // ==========================================
@@ -42,28 +54,18 @@ const pageNames = {
 // ==========================================
 
 function getEndpoint(path) {
-
-    return new URL(path, API_URL).href;
-
+    return new URL(path, DEFAULT_API).href;
 }
 
 async function apiRequest(url, options = {}) {
 
-    // Allow requests only to our trusted backend
-
     const requestURL = new URL(url, DEFAULT_API);
 
     if (requestURL.origin !== new URL(DEFAULT_API).origin) {
-
         throw new Error("Untrusted API endpoint.");
-
     }
 
-    // Retrieve authenticated user's access token
-
     const token = await window.getAccessToken();
-
-    // Preserve existing request headers
 
     const headers = new Headers(options.headers || {});
 
@@ -79,51 +81,262 @@ async function apiRequest(url, options = {}) {
     try {
 
         const response = await fetch(requestURL.href, {
-
             ...options,
-
             headers: headers,
-
             signal: controller.signal,
-
             cache: "no-store",
-
             redirect: "error"
-
         });
+
+        const data = await response.json().catch(() => ({}));
 
         if (response.status === 401) {
 
-            throw new Error(
-                "Authentication failed. Please log in again."
-            );
+            window.handleSessionExpired();
 
+            throw new Error(
+                "Session expired. Please log in again."
+            );
         }
 
         if (!response.ok) {
 
-            throw new Error(
-                "API returned HTTP " + response.status
-            );
+            let detail = data.detail ||
+                "API returned HTTP " + response.status;
 
+            if (Array.isArray(detail)) {
+                detail = detail
+                    .map(item => item.msg)
+                    .join(", ");
+            }
+
+            if (response.status === 503) {
+                detail =
+                    "MySQL database temporarily unavailable. Please try again.";
+            }
+
+            const error = new Error(detail);
+
+            error.status = response.status;
+
+            throw error;
         }
 
-        return await response.json();
+        return data;
 
     } finally {
 
         clearTimeout(timeout);
-
     }
-
 }
 
 
 // ==========================================
-// 3. NAVIGATION
+// 3. CREATE CUSTOMER MANAGEMENT INTERFACE
+// ==========================================
+
+function initializeCustomerInterface() {
+
+    const nav = document.querySelector(".sidebar nav");
+
+    const customerNav = document.createElement("button");
+
+    customerNav.className = "nav-btn";
+    customerNav.dataset.page = "customers";
+
+    customerNav.innerHTML = `
+        <svg class="line-icon"
+             xmlns="http://www.w3.org/2000/svg"
+             viewBox="0 0 24 24"
+             fill="none"
+             stroke="currentColor"
+             stroke-width="1.5"
+             stroke-linecap="round"
+             stroke-linejoin="round"
+             aria-hidden="true">
+            <circle cx="12" cy="8" r="4"/>
+            <path d="M4 21v-2a8 8 0 0 1 16 0v2"/>
+        </svg>
+        <span>Customers</span>
+    `;
+
+    nav.insertBefore(
+        customerNav,
+        nav.querySelector('[data-page="analytics"]')
+    );
+
+    const customerPage = document.createElement("section");
+
+    customerPage.id = "customers";
+    customerPage.className = "page";
+
+    customerPage.innerHTML = `
+
+        <div class="section-panel">
+
+            <h3 id="customerFormTitle">
+                Add Customer
+            </h3>
+
+            <p>
+                Manage customer records stored securely
+                under your account.
+            </p>
+
+            <form id="customerForm">
+
+                <label for="customerName">
+                    Customer Name
+                </label>
+
+                <input type="text"
+                       id="customerName"
+                       maxlength="150"
+                       placeholder="Enter customer name"
+                       required>
+
+                <label for="customerCountry">
+                    Country
+                </label>
+
+                <input type="text"
+                       id="customerCountry"
+                       maxlength="100"
+                       placeholder="Example: United Kingdom">
+
+                <button type="submit"
+                        class="primary"
+                        id="saveCustomerBtn">
+                    Add Customer
+                </button>
+
+                <button type="button"
+                        class="secondary"
+                        id="cancelCustomerEdit"
+                        hidden>
+                    Cancel Edit
+                </button>
+
+            </form>
+
+            <p id="customerMessage"
+               role="status"
+               aria-live="polite">
+            </p>
+
+        </div>
+
+        <div class="section-panel"
+             style="margin-top:20px;">
+
+            <div class="section-heading">
+
+                <h3>Registered Customers</h3>
+
+                <button type="button"
+                        class="secondary"
+                        id="refreshCustomersBtn">
+                    Refresh
+                </button>
+
+            </div>
+
+            <div class="table-container">
+
+                <table>
+
+                    <thead>
+
+                        <tr>
+                            <th>ID</th>
+                            <th>Customer Name</th>
+                            <th>Country</th>
+                            <th>Actions</th>
+                        </tr>
+
+                    </thead>
+
+                    <tbody id="customerTableBody"></tbody>
+
+                </table>
+
+            </div>
+
+        </div>
+    `;
+
+    $("analytics").before(customerPage);
+
+    // Add optional customer selection to prediction form
+
+    const customerGroup = document.createElement("div");
+
+    customerGroup.innerHTML = `
+
+        <label for="selectedCustomer">
+            Select Customer (Optional)
+        </label>
+
+        <select id="selectedCustomer"
+                style="
+                    width:100%;
+                    padding:12px;
+                    margin-bottom:16px;
+                    background:#17181a;
+                    color:#ffffff;
+                    border:1px solid #36383b;
+                    border-radius:8px;
+                ">
+
+            <option value="">
+                No customer selected
+            </option>
+
+        </select>
+    `;
+
+    $("predictionForm").prepend(customerGroup);
+
+    // Add customer and action columns to history
+
+    const historyHeader =
+        $("history").querySelector("thead tr");
+
+    const customerHeader = document.createElement("th");
+    customerHeader.textContent = "Customer ID";
+
+    const actionHeader = document.createElement("th");
+    actionHeader.textContent = "Actions";
+
+    historyHeader.append(
+        customerHeader,
+        actionHeader
+    );
+
+    $("customerForm").addEventListener(
+        "submit",
+        saveCustomer
+    );
+
+    $("cancelCustomerEdit").addEventListener(
+        "click",
+        resetCustomerForm
+    );
+
+    $("refreshCustomersBtn").addEventListener(
+        "click",
+        loadCustomers
+    );
+}
+
+
+// ==========================================
+// 4. NAVIGATION
 // ==========================================
 
 function showPage(page) {
+
+    if (!$(page) || !pageNames[page]) return;
 
     document.querySelectorAll(".page")
         .forEach(section => {
@@ -137,7 +350,6 @@ function showPage(page) {
                 "active",
                 button.dataset.page === page
             );
-
         });
 
     $(page).classList.add("active");
@@ -151,30 +363,360 @@ function showPage(page) {
     updateHistory();
     updateAnalytics();
 
-    // Retrieve latest cloud records
-
     if (["dashboard", "history", "analytics"].includes(page)) {
-
         loadCloudHistory();
-
     }
 
+    if (["customers", "prediction", "dashboard"].includes(page)) {
+        loadCustomers();
+    }
 }
-
-document.querySelectorAll(".nav-btn")
-    .forEach(button => {
-
-        button.addEventListener("click", () => {
-
-            showPage(button.dataset.page);
-
-        });
-
-    });
 
 
 // ==========================================
-// 4. LOAD SAMPLE CUSTOMER
+// 5. CUSTOMER MANAGEMENT
+// ==========================================
+
+function showCustomerMessage(text, success = false) {
+
+    $("customerMessage").textContent = text;
+
+    $("customerMessage").style.color =
+        success ? "#4ade80" : "#f87171";
+}
+
+async function loadCustomers() {
+
+    try {
+
+        const response = await apiRequest(
+            getEndpoint("/customers")
+        );
+
+        if (
+            response.status !== "success" ||
+            !Array.isArray(response.customers)
+        ) {
+            throw new Error("Invalid customer response.");
+        }
+
+        customers = response.customers;
+
+        renderCustomers();
+        updateCustomerDropdown();
+
+        console.log(
+            "Customers loaded:",
+            customers.length
+        );
+
+        return true;
+
+    } catch (error) {
+
+        showCustomerMessage(
+            "Unable to load customers: " + error.message
+        );
+
+        return false;
+    }
+}
+
+function updateCustomerDropdown() {
+
+    const select = $("selectedCustomer");
+
+    const previousValue = select.value;
+
+    select.replaceChildren();
+
+    const defaultOption = document.createElement("option");
+
+    defaultOption.value = "";
+    defaultOption.textContent = "No customer selected";
+
+    select.appendChild(defaultOption);
+
+    customers.forEach(customer => {
+
+        const option = document.createElement("option");
+
+        option.value = customer.customer_id;
+
+        option.textContent =
+            customer.customer_name +
+            " (#" + customer.customer_id + ")";
+
+        select.appendChild(option);
+    });
+
+    if (
+        customers.some(customer =>
+            String(customer.customer_id) === previousValue
+        )
+    ) {
+        select.value = previousValue;
+    }
+}
+
+function renderCustomers() {
+
+    const tbody = $("customerTableBody");
+
+    tbody.replaceChildren();
+
+    if (customers.length === 0) {
+
+        const row = tbody.insertRow();
+
+        const cell = row.insertCell();
+
+        cell.colSpan = 4;
+
+        cell.textContent =
+            "No customers registered yet.";
+
+        return;
+    }
+
+    customers.forEach(customer => {
+
+        const row = tbody.insertRow();
+
+        const values = [
+            customer.customer_id,
+            customer.customer_name,
+            customer.country || "Not specified"
+        ];
+
+        values.forEach(value => {
+
+            row.insertCell().textContent = value;
+        });
+
+        const actionCell = row.insertCell();
+
+        const editBtn = document.createElement("button");
+
+        editBtn.type = "button";
+        editBtn.className = "secondary";
+        editBtn.textContent = "Edit";
+        editBtn.disabled = customerBusy;
+
+        editBtn.addEventListener("click", () => {
+            editCustomer(customer.customer_id);
+        });
+
+        const deleteBtn = document.createElement("button");
+
+        deleteBtn.type = "button";
+        deleteBtn.className = "secondary";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.style.color = "#f87171";
+        deleteBtn.style.marginLeft = "8px";
+        deleteBtn.disabled = customerBusy;
+
+        deleteBtn.addEventListener("click", () => {
+            deleteCustomer(customer.customer_id);
+        });
+
+        actionCell.append(editBtn, deleteBtn);
+    });
+}
+
+function setCustomerBusy(busy) {
+
+    customerBusy = busy;
+
+    $("saveCustomerBtn").disabled = busy;
+    $("cancelCustomerEdit").disabled = busy;
+    $("refreshCustomersBtn").disabled = busy;
+
+    $("customerName").disabled = busy;
+    $("customerCountry").disabled = busy;
+
+    renderCustomers();
+}
+
+async function saveCustomer(event) {
+
+    event.preventDefault();
+
+    if (customerBusy) return;
+
+    const name = $("customerName").value.trim();
+
+    const country = $("customerCountry").value.trim();
+
+    if (!name) {
+
+        showCustomerMessage(
+            "Please enter a customer name."
+        );
+
+        return;
+    }
+
+    const data = {
+        customer_name: name,
+        country: country || null
+    };
+
+    const isEditing = editingCustomerId !== null;
+
+    const endpoint = isEditing
+        ? `/customers/${editingCustomerId}`
+        : "/customers";
+
+    setCustomerBusy(true);
+
+    try {
+
+        const response = await apiRequest(
+            getEndpoint(endpoint),
+            {
+                method: isEditing ? "PUT" : "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify(data)
+            }
+        );
+
+        if (response.status !== "success") {
+            throw new Error("Customer operation failed.");
+        }
+
+        resetCustomerForm();
+
+        const refreshed = await loadCustomers();
+
+        showCustomerMessage(
+            refreshed
+                ? response.message
+                : response.message + ". List refresh failed.",
+            refreshed
+        );
+
+    } catch (error) {
+
+        showCustomerMessage(error.message);
+
+    } finally {
+
+        setCustomerBusy(false);
+    }
+}
+
+function editCustomer(customerId) {
+
+    if (customerBusy) return;
+
+    const customer = customers.find(
+        item => item.customer_id === customerId
+    );
+
+    if (!customer) return;
+
+    editingCustomerId = customerId;
+
+    $("customerName").value =
+        customer.customer_name;
+
+    $("customerCountry").value =
+        customer.country || "";
+
+    $("customerFormTitle").textContent =
+        "Edit Customer";
+
+    $("saveCustomerBtn").textContent =
+        "Update Customer";
+
+    $("cancelCustomerEdit").hidden = false;
+
+    $("customerMessage").textContent = "";
+
+    $("customerName").focus();
+}
+
+function resetCustomerForm() {
+
+    editingCustomerId = null;
+
+    $("customerForm").reset();
+
+    $("customerFormTitle").textContent =
+        "Add Customer";
+
+    $("saveCustomerBtn").textContent =
+        "Add Customer";
+
+    $("cancelCustomerEdit").hidden = true;
+}
+
+async function deleteCustomer(customerId) {
+
+    if (customerBusy) return;
+
+    const confirmed = confirm(
+        "Delete this customer permanently?"
+    );
+
+    if (!confirmed) return;
+
+    setCustomerBusy(true);
+
+    try {
+
+        const response = await apiRequest(
+            getEndpoint(`/customers/${customerId}`),
+            {
+                method: "DELETE"
+            }
+        );
+
+        if (response.status !== "success") {
+            throw new Error("Customer deletion failed.");
+        }
+
+        if (editingCustomerId === customerId) {
+            resetCustomerForm();
+        }
+
+        const refreshed = await loadCustomers();
+
+        showCustomerMessage(
+            refreshed
+                ? "Customer deleted successfully."
+                : "Customer deleted, but list refresh failed.",
+            refreshed
+        );
+
+    } catch (error) {
+
+        if (error.status === 409) {
+
+            showCustomerMessage(
+                "This customer has linked predictions. " +
+                "Delete those predictions before deleting the customer."
+            );
+
+        } else {
+
+            showCustomerMessage(error.message);
+        }
+
+    } finally {
+
+        setCustomerBusy(false);
+    }
+}
+
+
+// ==========================================
+// 6. LOAD SAMPLE CUSTOMER
 // ==========================================
 
 function loadSample() {
@@ -184,34 +726,27 @@ function loadSample() {
     $("recency").value = 15;
     $("invoices").value = 10;
 
-    console.log("Sample customer details loaded.");
+    $("selectedCustomer").value = "";
 
+    console.log("Sample customer details loaded.");
 }
 
 
 // ==========================================
-// 5. LOAD HISTORY FROM SUPABASE VIA FASTAPI
+// 7. LOAD MYSQL PREDICTION HISTORY
 // ==========================================
 
 async function loadCloudHistory() {
 
-    // Prevent overlapping history requests
-
     if (refreshPromise) {
-
         return refreshPromise;
-
     }
 
     if (connectionState !== "connected") {
-
         setConnectionStatus("loading");
-
     }
 
     refreshPromise = (async () => {
-
-        console.log("Loading cloud prediction history...");
 
         try {
 
@@ -221,23 +756,19 @@ async function loadCloudHistory() {
 
             const limit = 100;
 
-            // Retrieve all pages of database records
-
             while (total === null || offset < total) {
 
-                const url = getEndpoint(
-                    `/history?limit=${limit}&offset=${offset}`
+                const response = await apiRequest(
+                    getEndpoint(
+                        `/history?limit=${limit}&offset=${offset}`
+                    )
                 );
-
-                const response = await apiRequest(url);
 
                 if (
                     response.status !== "success" ||
                     !Array.isArray(response.predictions)
                 ) {
-
-                    throw new Error("Invalid history response");
-
+                    throw new Error("Invalid history response.");
                 }
 
                 if (total === null) {
@@ -245,11 +776,8 @@ async function loadCloudHistory() {
                     total = Number(response.total_predictions);
 
                     if (!Number.isInteger(total) || total < 0) {
-
-                        throw new Error("Invalid record count");
-
+                        throw new Error("Invalid record count.");
                     }
-
                 }
 
                 const batch = response.predictions;
@@ -258,15 +786,8 @@ async function loadCloudHistory() {
 
                 offset += batch.length;
 
-                if (batch.length < limit) {
-
-                    break;
-
-                }
-
+                if (batch.length < limit) break;
             }
-
-            // Remove duplicate IDs during pagination
 
             const uniqueRecords = [
                 ...new Map(
@@ -274,15 +795,13 @@ async function loadCloudHistory() {
                 ).values()
             ];
 
-            // Convert database columns to frontend format
-
             const mappedHistory = uniqueRecords.map(item => ({
 
                 id: item.id,
 
-                date: new Date(
-                    item.created_at
-                ).toLocaleString(),
+                customer_id: item.customer_id ?? null,
+
+                date: String(item.created_at || ""),
 
                 HistoricalPurchaseAmount:
                     Number(item.historical_purchase_amount),
@@ -304,27 +823,26 @@ async function loadCloudHistory() {
 
                 risk_level:
                     item.risk_level
-
             }));
 
             mappedHistory.forEach(validateResult);
 
             history = mappedHistory;
 
-            // Show latest stored result until a new prediction
+            historyLoaded = true;
+            historyError = "";
 
             if (
                 !predictionInProgress &&
-                !sessionResultDisplayed &&
-                history.length
+                !sessionResultDisplayed
             ) {
 
-                displayResult(history[0]);
-
+                if (history.length) {
+                    displayResult(history[0]);
+                } else {
+                    resetResult();
+                }
             }
-
-            historyLoaded = true;
-            historyError = "";
 
             updateDashboard();
             updateHistory();
@@ -333,10 +851,10 @@ async function loadCloudHistory() {
             setConnectionStatus(true);
 
             $("connectionMessage").textContent =
-                "Cloud history synchronized successfully.";
+                "MySQL prediction history synchronized successfully.";
 
             console.log(
-                "Cloud records loaded:",
+                "MySQL records loaded:",
                 history.length
             );
 
@@ -345,15 +863,11 @@ async function loadCloudHistory() {
         } catch (error) {
 
             historyError =
-                "Unable to synchronize cloud history.";
-
-            console.error(
-                "Cloud history loading failed:",
-                error
-            );
+                "Unable to synchronize prediction history: " +
+                error.message;
 
             $("connectionMessage").textContent =
-                historyError + " Please try again.";
+                historyError;
 
             updateDashboard();
             updateHistory();
@@ -362,7 +876,6 @@ async function loadCloudHistory() {
             setConnectionStatus(false);
 
             return false;
-
         }
 
     })();
@@ -374,112 +887,124 @@ async function loadCloudHistory() {
     } finally {
 
         refreshPromise = null;
-
     }
-
 }
 
 
 // ==========================================
-// 6. SUBMIT CUSTOMER PREDICTION
+// 8. SUBMIT CUSTOMER PREDICTION
 // ==========================================
 
-$("predictionForm").addEventListener(
-    "submit",
-    async event => {
+async function submitPrediction(event) {
 
-        event.preventDefault();
+    event.preventDefault();
 
-        if (predictionInProgress) return;
+    if (predictionInProgress) return;
 
-        $("errorMessage").textContent = "";
+    $("errorMessage").textContent = "";
 
-        const fields = [
-            "purchase",
-            "cancellations",
-            "recency",
-            "invoices"
-        ];
+    const fields = [
+        "purchase",
+        "cancellations",
+        "recency",
+        "invoices"
+    ];
 
-        if (fields.some(id => $(id).value.trim() === "")) {
+    if (fields.some(id => $(id).value.trim() === "")) {
+
+        $("errorMessage").textContent =
+            "Please enter all customer details.";
+
+        return;
+    }
+
+    const data = {
+
+        HistoricalPurchaseAmount:
+            Number($("purchase").value),
+
+        HistoricalCancellations:
+            Number($("cancellations").value),
+
+        RecencyDays:
+            Number($("recency").value),
+
+        HistoricalInvoices:
+            Number($("invoices").value)
+    };
+
+    if (
+        Object.values(data).some(
+            value => !Number.isFinite(value) || value < 0
+        )
+    ) {
+
+        $("errorMessage").textContent =
+            "Enter valid non-negative values.";
+
+        return;
+    }
+
+    const integerValues = [
+        data.HistoricalCancellations,
+        data.RecencyDays,
+        data.HistoricalInvoices
+    ];
+
+    if (
+        integerValues.some(value =>
+            !Number.isInteger(value) ||
+            value > 2147483647
+        )
+    ) {
+
+        $("errorMessage").textContent =
+            "Cancellations, recency and invoices must be valid whole numbers.";
+
+        return;
+    }
+
+    // Optional customer association
+
+    const selectedCustomer = $("selectedCustomer").value;
+
+    if (selectedCustomer) {
+
+        const customerId = Number(selectedCustomer);
+
+        if (!Number.isSafeInteger(customerId) || customerId <= 0) {
 
             $("errorMessage").textContent =
-                "Please enter all customer details.";
+                "Invalid customer selection.";
 
             return;
-
         }
 
-        const data = {
+        data.customer_id = customerId;
+    }
 
-            HistoricalPurchaseAmount:
-                Number($("purchase").value),
+    predictionInProgress = true;
 
-            HistoricalCancellations:
-                Number($("cancellations").value),
+    $("predictBtn").disabled = true;
 
-            RecencyDays:
-                Number($("recency").value),
+    $("predictBtn").textContent = "Predicting...";
 
-            HistoricalInvoices:
-                Number($("invoices").value)
+    $("predictionForm").setAttribute("aria-busy", "true");
 
-        };
+    if (connectionState !== "connected") {
+        setConnectionStatus("loading");
+    }
 
-        // Validate customer inputs
+    resetResult();
 
-        if (
-            Object.values(data).some(
-                value => !Number.isFinite(value) || value < 0
-            )
-        ) {
+    $("predictionLabel").textContent =
+        "Calculating cancellation probability...";
 
-            $("errorMessage").textContent =
-                "Enter valid non-negative values.";
+    try {
 
-            return;
-
-        }
-
-        if (
-            !Number.isInteger(data.HistoricalCancellations) ||
-            !Number.isInteger(data.RecencyDays) ||
-            !Number.isInteger(data.HistoricalInvoices)
-        ) {
-
-            $("errorMessage").textContent =
-                "Cancellations, recency and invoices must be whole numbers.";
-
-            return;
-
-        }
-
-        $("predictBtn").disabled = true;
-
-        $("predictBtn").textContent =
-            "Predicting...";
-
-        predictionInProgress = true;
-
-        if (connectionState !== "connected") {
-
-            setConnectionStatus("loading");
-
-        }
-
-        $("predictionForm").setAttribute("aria-busy", "true");
-
-        resetResult();
-
-        $("predictionLabel").textContent =
-            "Calculating cancellation probability...";
-
-        console.log("Sending customer data:", data);
-
-        try {
-
-            const result = await apiRequest(API_URL, {
-
+        const result = await apiRequest(
+            API_URL,
+            {
                 method: "POST",
 
                 headers: {
@@ -487,87 +1012,75 @@ $("predictionForm").addEventListener(
                 },
 
                 body: JSON.stringify(data)
+            }
+        );
 
-            });
+        validateResult(result);
 
-            console.log("Model response:", result);
+        displayResult(result);
 
-            validateResult(result);
+        sessionResultDisplayed = true;
 
-            displayResult(result);
+        setConnectionStatus(true);
 
-            sessionResultDisplayed = true;
+        if (result.saved_to_database === true) {
 
-            setConnectionStatus(true);
+            console.log(
+                "Prediction saved to MySQL.",
+                result.prediction_id
+            );
 
-            // Backend automatically saves to Supabase
-
-            if (result.saved_to_database === true) {
-
-                console.log(
-                    "Prediction saved to cloud database."
-                );
-
-                // Wait for any previous refresh to finish
-
-                if (refreshPromise) {
-
-                    await refreshPromise;
-
-                }
-
-                // Retrieve updated cloud history
-
-                const synced = await loadCloudHistory();
-
-                if (!synced) {
-
-                    $("errorMessage").textContent =
-                        "Prediction saved, but history refresh failed.";
-
-                }
-
-            } else {
-
-                $("errorMessage").textContent =
-                    "Prediction generated, but cloud storage was not confirmed.";
-
-                console.warn(
-                    "Database storage was not confirmed."
-                );
-
+            if (refreshPromise) {
+                await refreshPromise;
             }
 
-        } catch (error) {
+            const synced = await loadCloudHistory();
 
-            console.error("Prediction failed:", error);
+            if (!synced) {
+
+                $("errorMessage").textContent =
+                    "Prediction saved, but history refresh failed.";
+            }
+
+        } else {
 
             $("errorMessage").textContent =
-                error.name === "AbortError"
-                    ? "Request timed out. Check history before retrying."
-                    : "Prediction failed: " + error.message;
-
-            setConnectionStatus(false);
-
-        } finally {
-
-            predictionInProgress = false;
-
-            $("predictionForm").removeAttribute("aria-busy");
-
-            $("predictBtn").disabled = false;
-
-            $("predictBtn").textContent =
-                "Predict cancellation";
-
+                "Prediction generated, but MySQL storage was not confirmed.";
         }
 
+    } catch (error) {
+
+        $("errorMessage").textContent =
+            error.name === "AbortError"
+                ? "Request timed out. Check history before retrying."
+                : "Prediction failed: " + error.message;
+
+        $("predictionLabel").textContent =
+            "Prediction unavailable";
+
+        $("recommendation").textContent =
+            "Check the error message and try again.";
+
+        if (!error.status || error.status >= 500) {
+            setConnectionStatus(false);
+        }
+
+    } finally {
+
+        predictionInProgress = false;
+
+        $("predictionForm").removeAttribute("aria-busy");
+
+        $("predictBtn").disabled = false;
+
+        $("predictBtn").textContent =
+            "Predict cancellation";
     }
-);
+}
 
 
 // ==========================================
-// 7. VALIDATE MODEL RESPONSE
+// 9. VALIDATE MODEL RESPONSE
 // ==========================================
 
 function validateResult(result) {
@@ -581,35 +1094,27 @@ function validateResult(result) {
         probability < 0 ||
         probability > 1
     ) {
-
-        throw new Error(
-            "Invalid cancellation probability"
-        );
-
+        throw new Error("Invalid cancellation probability.");
     }
 
     if (![0, 1].includes(result.prediction)) {
-
-        throw new Error("Invalid prediction label");
-
+        throw new Error("Invalid prediction label.");
     }
 
     if (!Object.hasOwn(riskColors, result.risk_level)) {
-
-        throw new Error("Invalid risk category");
-
+        throw new Error("Invalid risk category.");
     }
-
 }
 
 
 // ==========================================
-// 8. RESET PREVIOUS PREDICTION
+// 10. RESET PREVIOUS PREDICTION
 // ==========================================
 
 function resetResult() {
 
-    $("probability").textContent = "Not calculated";
+    $("probability").textContent =
+        "Not calculated";
 
     $("gauge").dataset.empty = "true";
 
@@ -627,27 +1132,24 @@ function resetResult() {
         "No prediction yet";
 
     $("recommendation").textContent =
-        "Waiting for the model response.";
-
+        "Enter customer history and run a prediction.";
 }
 
 
 // ==========================================
-// 9. DISPLAY PREDICTION RESULT
+// 11. DISPLAY PREDICTION RESULT
 // ==========================================
 
 function displayResult(result) {
 
-    const probability =
-        result.cancellation_probability;
-
-    const percentage = probability * 100;
-
-    $("gauge").dataset.empty = "false";
+    const percentage =
+        result.cancellation_probability * 100;
 
     const risk = result.risk_level;
 
     const color = riskColors[risk];
+
+    $("gauge").dataset.empty = "false";
 
     $("probability").textContent =
         percentage.toFixed(2) + "%";
@@ -662,7 +1164,8 @@ function displayResult(result) {
         color
     );
 
-    $("riskBadge").textContent = risk + " Risk";
+    $("riskBadge").textContent =
+        risk + " Risk";
 
     $("riskBadge").style.color = color;
 
@@ -684,67 +1187,63 @@ function displayResult(result) {
 
         "Very High":
             "Prioritize customer support and investigate cancellation patterns."
-
     };
 
     $("recommendation").textContent =
         recommendations[risk];
 
     console.log("Prediction displayed successfully.");
-
 }
 
 
 // ==========================================
-// 10. UPDATE DASHBOARD
+// 12. UPDATE DASHBOARD
 // ==========================================
 
 function updateDashboard() {
 
-    const hasData = historyLoaded && history.length > 0;
+    const hasData =
+        historyLoaded && history.length > 0;
 
     $("statsRow").hidden = !hasData;
 
-    $("statsMessage").hidden = hasData && !historyError;
+    $("statsMessage").hidden =
+        hasData && !historyError;
 
-    $("statsMessage").textContent = historyError
-        ? historyError + (
-            hasData
-                ? " Showing last synchronized records."
-                : " Please try again."
-        )
-        : !historyLoaded
-            ? "Loading prediction statistics…"
-            : "No predictions yet. Run one to see results here.";
+    $("statsMessage").textContent =
+        historyError
+            ? historyError + (
+                hasData
+                    ? " Showing last synchronized records."
+                    : ""
+            )
+            : !historyLoaded
+                ? "Loading prediction statistics..."
+                : "No predictions yet. Run one to see results here.";
 
     if (!hasData) return;
 
     $("totalPredictions").textContent =
         history.length;
 
-    const average = history.length
-        ? history.reduce(
-            (sum, item) =>
-                sum + item.cancellation_probability,
-            0
-        ) / history.length
-        : null;
+    const average = history.reduce(
+        (sum, item) =>
+            sum + item.cancellation_probability,
+        0
+    ) / history.length;
 
     $("averageRisk").textContent =
-        average === null
-            ? "—"
-            : (average * 100).toFixed(2) + "%";
+        (average * 100).toFixed(2) + "%";
 
     $("highRiskCount").textContent =
         history.filter(
             item => item.prediction === 1
         ).length;
-
 }
 
 
 // ==========================================
-// 11. UPDATE HISTORY TABLE
+// 13. UPDATE HISTORY TABLE
 // ==========================================
 
 function updateHistory() {
@@ -759,14 +1258,13 @@ function updateHistory() {
 
         const cell = row.insertCell();
 
-        cell.colSpan = 7;
+        cell.colSpan = 9;
 
         cell.textContent =
             historyError +
             (historyLoaded
                 ? " Showing last synchronized records."
                 : "");
-
     }
 
     if (!historyLoaded || history.length === 0) {
@@ -777,14 +1275,13 @@ function updateHistory() {
 
         const cell = row.insertCell();
 
-        cell.colSpan = 7;
+        cell.colSpan = 9;
 
         cell.textContent = historyLoaded
-            ? "No cloud predictions recorded yet."
-            : "Loading cloud prediction history...";
+            ? "No predictions recorded yet."
+            : "Loading MySQL prediction history...";
 
         return;
-
     }
 
     history.forEach(item => {
@@ -793,9 +1290,11 @@ function updateHistory() {
 
         const values = [
 
-            item.date,
+            item.date.replace("T", " "),
 
-            item.HistoricalPurchaseAmount,
+            currencyFormatter.format(
+                item.HistoricalPurchaseAmount
+            ),
 
             item.HistoricalCancellations,
 
@@ -806,28 +1305,123 @@ function updateHistory() {
             (item.cancellation_probability * 100)
                 .toFixed(2) + "%",
 
-            item.risk_level
+            item.risk_level,
 
+            item.customer_id ?? "Not linked"
         ];
 
-        values.forEach(value => {
+        values.forEach((value, index) => {
 
             const cell = row.insertCell();
 
             cell.textContent = value;
 
+            if (index === 6) {
+                cell.style.color =
+                    riskColors[item.risk_level];
+            }
         });
 
-        row.lastElementChild.style.color =
-            riskColors[item.risk_level];
+        const actionCell = row.insertCell();
 
+        const deleteBtn = document.createElement("button");
+
+        deleteBtn.type = "button";
+
+        deleteBtn.className = "secondary";
+
+        deleteBtn.textContent = "Delete";
+
+        deleteBtn.style.color = "#f87171";
+
+        deleteBtn.disabled = historyDeleting;
+
+        deleteBtn.addEventListener("click", () => {
+            deletePrediction(item.id);
+        });
+
+        actionCell.appendChild(deleteBtn);
     });
-
 }
 
 
 // ==========================================
-// 12. UPDATE CLOUD ANALYTICS
+// 14. DELETE INDIVIDUAL PREDICTION
+// ==========================================
+
+async function deletePrediction(predictionId) {
+
+    if (historyDeleting) return;
+
+    const confirmed = confirm(
+        "Permanently delete this prediction?"
+    );
+
+    if (!confirmed) return;
+
+    historyDeleting = true;
+
+    updateHistory();
+
+    try {
+
+        const response = await apiRequest(
+            getEndpoint(`/history/${predictionId}`),
+            {
+                method: "DELETE"
+            }
+        );
+
+        if (response.status !== "success") {
+            throw new Error("Prediction deletion failed.");
+        }
+
+        history = history.filter(
+            item => item.id !== predictionId
+        );
+
+        sessionResultDisplayed = false;
+
+        if (history.length) {
+            displayResult(history[0]);
+        } else {
+            resetResult();
+        }
+
+        updateDashboard();
+        updateHistory();
+        updateAnalytics();
+
+        if (refreshPromise) {
+            await refreshPromise;
+        }
+
+        const synced = await loadCloudHistory();
+
+        alert(
+            synced
+                ? "Prediction deleted successfully."
+                : "Prediction deleted, but history refresh failed."
+        );
+
+    } catch (error) {
+
+        alert(
+            "Unable to delete prediction: " +
+            error.message
+        );
+
+    } finally {
+
+        historyDeleting = false;
+
+        updateHistory();
+    }
+}
+
+
+// ==========================================
+// 15. UPDATE ANALYTICS
 // ==========================================
 
 function updateAnalytics() {
@@ -840,14 +1434,13 @@ function updateAnalytics() {
 
         const message = document.createElement("div");
 
-        message.textContent = historyError
-            ? historyError
-            : "Loading cloud analytics...";
+        message.textContent =
+            historyError ||
+            "Loading prediction analytics...";
 
         chart.appendChild(message);
 
         if (!historyLoaded) return;
-
     }
 
     if (history.length === 0) {
@@ -856,11 +1449,9 @@ function updateAnalytics() {
 
             chart.textContent =
                 "No predictions yet. Run one to see the risk distribution.";
-
         }
 
         return;
-
     }
 
     Object.keys(riskColors).forEach(risk => {
@@ -869,9 +1460,8 @@ function updateAnalytics() {
             item => item.risk_level === risk
         ).length;
 
-        const percentage = history.length
-            ? count / history.length * 100
-            : 0;
+        const percentage =
+            count / history.length * 100;
 
         const row = document.createElement("div");
 
@@ -882,7 +1472,9 @@ function updateAnalytics() {
         label.className = "chart-label";
 
         label.textContent =
-            risk + " Risk — " + count + " predictions";
+            risk + " Risk — " +
+            count + " predictions (" +
+            percentage.toFixed(1) + "%)";
 
         const track = document.createElement("div");
 
@@ -901,19 +1493,15 @@ function updateAnalytics() {
         row.append(label, track);
 
         chart.appendChild(row);
-
     });
-
 }
 
 
 // ==========================================
-// 13. API SETTINGS
+// 16. API SETTINGS
 // ==========================================
 
 function saveEndpoint() {
-
-    // Use only the official Cancellation Predictor backend
 
     API_URL = DEFAULT_API;
 
@@ -923,12 +1511,11 @@ function saveEndpoint() {
         "Official cloud API endpoint selected.";
 
     checkConnection();
-
 }
 
 
 // ==========================================
-// 14. CHECK BACKEND AND DATABASE
+// 17. CHECK BACKEND AND MYSQL CONNECTION
 // ==========================================
 
 async function checkConnection() {
@@ -938,13 +1525,11 @@ async function checkConnection() {
     connectionCheck = (async () => {
 
         if (connectionState !== "connected") {
-
             setConnectionStatus("loading");
-
         }
 
         $("connectionMessage").textContent =
-            "Checking connection. Free hosting may take a minute or two to wake up.";
+            "Checking FastAPI and MySQL connection...";
 
         try {
 
@@ -953,9 +1538,7 @@ async function checkConnection() {
             );
 
             if (backend.status !== "running") {
-
-                throw new Error("Backend unavailable");
-
+                throw new Error("Backend unavailable.");
             }
 
             const database = await apiRequest(
@@ -963,29 +1546,35 @@ async function checkConnection() {
             );
 
             if (database.status !== "connected") {
-
-                throw new Error("Database unavailable");
-
+                throw new Error("MySQL unavailable.");
             }
 
             setConnectionStatus(true);
 
+            const historySynced = await loadCloudHistory();
+
+            const customersSynced = await loadCustomers();
+
             $("connectionMessage").textContent =
-                "FastAPI and Supabase connected successfully!";
+                historySynced && customersSynced
+                    ? "FastAPI and MySQL connected successfully!"
+                    : "Database connected, but record synchronization failed.";
 
-            console.log("Cloud connection successful.");
-
-            await loadCloudHistory();
+            console.log(
+                "FastAPI and MySQL connection verified."
+            );
 
         } catch (error) {
 
             setConnectionStatus(false);
 
             $("connectionMessage").textContent =
-                "Cloud connection failed. Please try again.";
+                "Connection failed: " + error.message;
 
-            console.error("Connection failed:", error);
-
+            console.error(
+                "Connection failed:",
+                error.message
+            );
         }
 
     })();
@@ -997,14 +1586,12 @@ async function checkConnection() {
     } finally {
 
         connectionCheck = null;
-
     }
-
 }
 
 
 // ==========================================
-// 15. CONNECTION INDICATOR
+// 18. CONNECTION INDICATOR
 // ==========================================
 
 function setConnectionStatus(connected) {
@@ -1016,11 +1603,12 @@ function setConnectionStatus(connected) {
                 ? "connected"
                 : "offline";
 
-    $("statusDot").dataset.state = connectionState;
+    $("statusDot").dataset.state =
+        connectionState;
 
     $("apiStatus").textContent = {
 
-        loading: "Waking server...",
+        loading: "Connecting to server...",
 
         connected: "API connected",
 
@@ -1030,26 +1618,24 @@ function setConnectionStatus(connected) {
 
     $("serverLoading").hidden =
         connectionState !== "loading";
-
 }
 
 
 // ==========================================
-// 16. EXPORT CLOUD HISTORY AS CSV
+// 19. EXPORT MYSQL HISTORY AS CSV
 // ==========================================
 
 async function exportCSV() {
-
-    // Refresh records before exporting
 
     const synced = await loadCloudHistory();
 
     if (!synced) {
 
-        alert("Unable to retrieve current cloud records.");
+        alert(
+            "Unable to retrieve current prediction records."
+        );
 
         return;
-
     }
 
     if (history.length === 0) {
@@ -1057,10 +1643,13 @@ async function exportCSV() {
         alert("No predictions available to export.");
 
         return;
-
     }
 
     const columns = [
+
+        "id",
+
+        "customer_id",
 
         "date",
 
@@ -1077,12 +1666,20 @@ async function exportCSV() {
         "cancellation_probability",
 
         "risk_level"
-
     ];
 
-    const escapeCSV = value =>
-        '"' + String(value ?? "")
-            .replace(/"/g, '""') + '"';
+    const escapeCSV = value => {
+
+        let text = String(value ?? "");
+
+        if (/^[=+\-@\t\r\n]/.test(text)) {
+            text = "'" + text;
+        }
+
+        return '"' +
+            text.replace(/"/g, '""') +
+            '"';
+    };
 
     const csv = [
 
@@ -1093,16 +1690,16 @@ async function exportCSV() {
             columns.map(
                 key => escapeCSV(item[key])
             ).join(",")
-
         )
 
     ].join("\n");
 
-    const blob = new Blob([csv], {
-
-        type: "text/csv;charset=utf-8;"
-
-    });
+    const blob = new Blob(
+        ["\uFEFF", csv],
+        {
+            type: "text/csv;charset=utf-8;"
+        }
+    );
 
     const url = URL.createObjectURL(blob);
 
@@ -1111,7 +1708,7 @@ async function exportCSV() {
     link.href = url;
 
     link.download =
-        "Cancellation_Predictor_Cloud_Predictions.csv";
+        "RetailIQ_MySQL_Predictions.csv";
 
     document.body.appendChild(link);
 
@@ -1124,35 +1721,43 @@ async function exportCSV() {
         1000
     );
 
-    console.log("Cloud CSV exported successfully.");
-
+    console.log("Prediction CSV exported successfully.");
 }
 
 
 // ==========================================
-// 17. PROTECT SHARED DATABASE RECORDS
+// 20. INITIALIZE APPLICATION
 // ==========================================
 
-function clearHistory() {
+// Create new customer management components
 
-    alert(
+initializeCustomerInterface();
 
-        "Cloud prediction history is shared by all users. " +
+// Initialize navigation
 
-        "Only the database administrator can delete records."
+document.querySelectorAll(".nav-btn")
+    .forEach(button => {
 
-    );
+        button.addEventListener("click", () => {
 
-}
+            showPage(button.dataset.page);
+        });
+    });
 
+// Initialize prediction form
 
-// ==========================================
-// 18. INITIALIZE APPLICATION
-// ==========================================
+$("predictionForm").addEventListener(
+    "submit",
+    submitPrediction
+);
+
+// Configure fixed API endpoint
 
 $("apiEndpoint").value = API_URL;
 
 $("apiEndpoint").readOnly = true;
+
+// Initialize dashboard
 
 updateDashboard();
 
@@ -1160,36 +1765,24 @@ updateHistory();
 
 updateAnalytics();
 
+renderCustomers();
+
 setConnectionStatus("loading");
 
 console.log(
-    "Cancellation Predictor initialized."
+    "RetailIQ MySQL application initialized."
 );
 
-console.log("API endpoint:", API_URL);
+console.log(
+    "Authenticated user:",
+    window.currentUser?.user_id
+);
 
-// Connect and load database history
+// Connect to backend
 
 checkConnection();
 
-
-// Automatically refresh cloud history every 30 seconds
-
-setInterval(() => {
-
-    if (
-        document.visibilityState === "visible" &&
-        !connectionCheck
-    ) {
-
-        loadCloudHistory();
-
-    }
-
-}, 30000);
-
-
-// Refresh when user returns to the website
+// Refresh when user returns to website
 
 document.addEventListener(
     "visibilitychange",
@@ -1197,12 +1790,15 @@ document.addEventListener(
 
         if (
             document.visibilityState === "visible" &&
-            !connectionCheck
+            !connectionCheck &&
+            !predictionInProgress &&
+            !historyDeleting &&
+            !customerBusy
         ) {
 
             loadCloudHistory();
 
+            loadCustomers();
         }
-
     }
 );
